@@ -7,7 +7,7 @@ Issue creation is disabled unless explicitly enabled.
 
 - Install `uv` and Python 3.15. Development uses uv 0.13.5.
 - See [Authentication 🔐](#authentication-) for token options and permissions.
-- Export `JIRA_URL`, `JIRA_EMAIL`, and `JIRA_API_TOKEN` in your shell before starting your client.
+- Export `JIRA_URL` and `JIRA_EMAIL` before starting your client. Supply the token directly as below or use `secret-tool`.
 
 ```sh
 export JIRA_URL="https://your-site.atlassian.net"
@@ -30,6 +30,7 @@ and API token. Choose the smallest suitable scopes and account permissions.
 | `JIRA_URL` | HTTPS site root for a classic token, or the gateway URL below for a scoped token |
 | `JIRA_EMAIL` | Atlassian account email |
 | `JIRA_API_TOKEN` | Atlassian API token, never an account password |
+| `JIRA_SECRET_TOOL_ATTRIBUTES` | Optional JSON object of lookup attributes for `secret-tool`; used only when `JIRA_API_TOKEN` is unset or blank |
 | `JIRA_ATTACHMENT_DIRECTORIES` | JSON array of trusted existing server-local POSIX directories, default `[]`; no symlinks or `..` |
 | `JIRA_ATTACHMENT_MAX_BYTES` | Per-file byte limit, default `10485760`, maximum `104857600` |
 | `JIRA_TIMEOUT` | Optional finite positive request timeout in seconds, default `30` |
@@ -61,9 +62,21 @@ creation and edit flags. It makes no Jira requests and reports the startup snaps
 until the server restarts. These flags do not establish Jira permissions or user
 authorization. Use previews to inspect proposed payloads, not as a configuration probe.
 
-The server does not use browser sign-in or local Jira CLI credentials. Use a
-password or secret manager to inject the token as an exported environment
-variable before launching the client. Keep literal tokens out of checked-in or
+On systems with `secret-tool` (libsecret), you can read the token directly from
+your login keyring. Use the attributes of your existing entry. For example:
+
+```sh
+unset JIRA_API_TOKEN
+export JIRA_SECRET_TOOL_ATTRIBUTES='{"service":"jira","account":"you@example.com"}'
+```
+
+If you need to create that entry, run `secret-tool store --label="Jira API token" service jira account you@example.com`
+in a terminal and enter the token at the prompt. Choose attributes that match only the intended entry.
+In the client examples below, pass `JIRA_SECRET_TOOL_ATTRIBUTES` instead of `JIRA_API_TOKEN`.
+The server needs `secret-tool` on its `PATH` and access to the same Secret Service session and keyring.
+It looks up the token at startup, with a 10-second timeout. Restart after rotating the token.
+
+The server does not use browser sign-in or local Jira CLI credentials. Keep literal tokens out of checked-in or
 shared client configs and shell history. Do not put tokens in command arguments.
 Use a short expiration with regular rotation or revocation.
 

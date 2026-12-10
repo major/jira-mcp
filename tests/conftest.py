@@ -12,6 +12,7 @@ def jira_env(monkeypatch):
     monkeypatch.setenv("JIRA_URL", "https://example.atlassian.net")
     monkeypatch.setenv("JIRA_EMAIL", "reader@example.com")
     monkeypatch.setenv("JIRA_API_TOKEN", "test-secret")
+    monkeypatch.delenv("JIRA_SECRET_TOOL_ATTRIBUTES", raising=False)
     monkeypatch.delenv("JIRA_TIMEOUT", raising=False)
     monkeypatch.delenv("JIRA_ENABLE_ISSUE_CREATION", raising=False)
     monkeypatch.delenv("JIRA_ENABLE_ISSUE_EDITS", raising=False)

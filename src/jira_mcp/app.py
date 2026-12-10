@@ -1,5 +1,6 @@
 """Own the FastMCP server and shared Jira client lifecycle."""
 
+import asyncio
 from typing import Any
 lazy from collections.abc import AsyncIterator
 
@@ -18,7 +19,7 @@ from jira_mcp.instructions import INSTRUCTIONS
 async def jira_lifespan(_server: FastMCP) -> AsyncIterator[dict[str, Any]]:
     """Pool connections for a session while allowing discovery before configuration."""
     try:
-        settings = Settings.from_env()
+        settings = await asyncio.to_thread(Settings.from_env)
     except ConfigError as exc:
         yield {"client": None, "config_error": str(exc)}
         return

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -35,7 +36,10 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         """Load credentials and validate the Cloud URL, timeout, and issue creation setting."""
-        required = ("JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
+        attributes = os.environ.get("JIRA_SECRET_TOOL_ATTRIBUTES")
+        required = (
+            ("JIRA_URL", "JIRA_EMAIL") if attributes is not None else ("JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")
+        )
         values = {name: os.environ.get(name, "") for name in required}
         missing = [name for name, value in values.items() if not value.strip()]
         if missing:
@@ -88,13 +92,54 @@ class Settings:
         return cls(
             url=url,
             email=values["JIRA_EMAIL"].strip(),
-            token=values["JIRA_API_TOKEN"],
+            token=_api_token(attributes),
             timeout=timeout,
             enable_issue_creation=creation == "true",
             enable_issue_edits=edits == "true",
             attachment_directories=tuple(roots),
             attachment_max_bytes=limit,
         )
+
+
+def _api_token(attributes: str | None) -> str:
+    """Prefer the environment token, otherwise read the configured Secret Service entry."""
+    token = os.environ.get("JIRA_API_TOKEN", "")
+    if token.strip():
+        return token
+
+    try:
+        pairs = json.loads(attributes or "")
+        if (
+            not isinstance(pairs, dict)
+            or not pairs
+            or not all(
+                isinstance(item, str) and item.strip() and "\x00" not in item for pair in pairs.items() for item in pair
+            )
+        ):
+            raise ValueError  # noqa: TRY301 - Use the same safe error as malformed JSON.
+    except ValueError:
+        msg = "JIRA_SECRET_TOOL_ATTRIBUTES must be a nonempty JSON object of attribute names and string values"
+        raise ConfigError(msg) from None
+
+    args = [item for pair in pairs.items() for item in pair]
+    try:
+        result = subprocess.run(  # noqa: S603 - Fixed lookup command, literal arguments after --, no shell.
+            ["secret-tool", "lookup", "--", *args],  # noqa: S607 - Use the operator's installed secret-tool.
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            timeout=10,
+        )
+        if result.stdout.strip():
+            return result.stdout.rstrip("\r\n")
+    except OSError, subprocess.SubprocessError, UnicodeError:
+        pass
+    msg = (
+        "secret-tool lookup failed or returned no token; check the installation, keyring access, and lookup attributes"
+    )
+    raise ConfigError(msg)
 
 
 def _cloud_url(value: str) -> str:
