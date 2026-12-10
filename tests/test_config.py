@@ -1,6 +1,8 @@
 """Check Cloud-only configuration without exposing credentials."""
 
 import json
+import subprocess
+from unittest.mock import patch
 
 import pytest
 
@@ -14,6 +16,7 @@ def clean_env(monkeypatch):
         "JIRA_URL",
         "JIRA_EMAIL",
         "JIRA_API_TOKEN",
+        "JIRA_SECRET_TOOL_ATTRIBUTES",
         "JIRA_TIMEOUT",
         "JIRA_ENABLE_ISSUE_CREATION",
         "JIRA_ENABLE_ISSUE_EDITS",
@@ -134,6 +137,51 @@ def test_missing_settings():
     """Name required variables without leaking their values."""
     with pytest.raises(ConfigError, match=r"JIRA_URL.*JIRA_EMAIL.*JIRA_API_TOKEN"):
         Settings.from_env()
+
+
+def test_secret_tool_fallback(cloud_env, monkeypatch):
+    """Look up custom attributes as literal arguments only when the token is blank."""
+    monkeypatch.setenv("JIRA_SECRET_TOOL_ATTRIBUTES", '{"service":"my jira","account":"-work"}')
+    with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="keyring-token\n")) as run:
+        assert Settings.from_env().token == "hidden-secret"  # noqa: S105 - Fixture value.
+        run.assert_not_called()
+        monkeypatch.setenv("JIRA_API_TOKEN", " ")
+        settings = Settings.from_env()
+
+    assert settings.token == "keyring-token"  # noqa: S105 - Fixture value.
+    assert "keyring-token" not in repr(settings)
+    assert run.call_args.args == (["secret-tool", "lookup", "--", "service", "my jira", "account", "-work"],)
+
+
+@pytest.mark.parametrize("attributes", ["not-json", "{}", "[]", '{"":"x"}', '{"key":1}', '{"key":"\\u0000"}'])
+def test_invalid_secret_tool_attributes(cloud_env, monkeypatch, attributes):
+    """Reject unusable lookup attributes before starting a process."""
+    monkeypatch.delenv("JIRA_API_TOKEN")
+    monkeypatch.setenv("JIRA_SECRET_TOOL_ATTRIBUTES", attributes)
+    with patch("subprocess.run") as run, pytest.raises(ConfigError, match="JIRA_SECRET_TOOL_ATTRIBUTES"):
+        Settings.from_env()
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        FileNotFoundError("private"),
+        subprocess.CalledProcessError(1, "private"),
+        subprocess.TimeoutExpired("private", 5),
+        None,
+    ],
+)
+def test_secret_tool_failure(cloud_env, monkeypatch, failure):
+    """Keep lookup failures and empty results actionable without exposing details."""
+    monkeypatch.delenv("JIRA_API_TOKEN")
+    monkeypatch.setenv("JIRA_SECRET_TOOL_ATTRIBUTES", '{"account":"private"}')
+    with (
+        patch("subprocess.run", side_effect=failure, return_value=subprocess.CompletedProcess([], 0, stdout="\n")),
+        pytest.raises(ConfigError, match="secret-tool") as error,
+    ):
+        Settings.from_env()
+    assert "private" not in str(error.value)
 
 
 def test_attachment_settings(cloud_env, monkeypatch, tmp_path):
